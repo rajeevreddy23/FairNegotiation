@@ -87,3 +87,21 @@ def test_offer_missing_items_is_rejected(monkeypatch):
     _patch(monkeypatch, LLMProvider.OPENAI, json.dumps(bad))
     offer = asyncio.run(_agent(LLMProvider.OPENAI).generate_offer(1, []))
     assert "unparseable model reply" in (offer.reasoning_summary or "")
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://169.254.169.254/latest", "https://169.254.169.254/x", "https://10.0.0.5/v1", "https://127.0.0.1/v1", "http://10.0.0.5:8000/v1", "file:///etc/passwd", "http://example.com/v1", "ftp://x"],
+)
+def test_unsafe_base_url_is_rejected(url):
+    from fairnegotiate.agents import validate_base_url
+
+    with pytest.raises(ValueError):
+        validate_base_url(url)
+
+
+@pytest.mark.parametrize("url", ["http://localhost:11434/v1", "https://api.openai.com/v1", "https://openrouter.ai/api/v1"])
+def test_safe_base_url_is_accepted(url):
+    from fairnegotiate.agents import validate_base_url
+
+    assert validate_base_url(url).startswith(("http://localhost", "https://"))

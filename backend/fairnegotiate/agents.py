@@ -238,6 +238,35 @@ class StrategicSimulatedAgent(NegotiatorAgent):
         )
 
 
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def validate_base_url(url: str) -> str:
+    """
+    Accepts https:// to a public host, or http:// to localhost (a local model server).
+    Refuses anything else, so the server cannot be pointed at internal addresses or other schemes.
+    """
+    import ipaddress
+    from urllib.parse import urlparse
+
+    url = (url or "").strip()
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise ValueError("base_url must include a host.")
+    if parsed.scheme == "http" and host in LOCAL_HOSTS:
+        return url.rstrip("/")
+    if parsed.scheme != "https":
+        raise ValueError("base_url must use https://, or http://localhost for a local model server.")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return url.rstrip("/")  # a hostname: allowed (see README for the DNS caveat)
+    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+        raise ValueError("base_url must not point at a private or internal address.")
+    return url.rstrip("/")
+
+
 DEFAULT_MODELS = {
     LLMProvider.OPENAI: "gpt-4o-mini",
     LLMProvider.ANTHROPIC: "claude-haiku-4-5",
@@ -348,7 +377,7 @@ Rules:
         try:
             async with httpx.AsyncClient(timeout=25.0) as client:
                 if self.config.provider in (LLMProvider.OPENAI, LLMProvider.OPENAI_COMPATIBLE):
-                    base_url = (self.config.base_url or "https://api.openai.com/v1").rstrip("/")
+                    base_url = validate_base_url(self.config.base_url or "https://api.openai.com/v1")
                     resp = await client.post(
                         f"{base_url}/chat/completions",
                         headers={"Authorization": f"Bearer {self.config.api_key}"},

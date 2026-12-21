@@ -91,4 +91,6 @@ Open `http://localhost:5173` in your browser. The dev server proxies `/api` to t
 
 - Requests are validated: item ids must be unique, every item needs a non-negative valuation for both parties, the benchmark accepts 2–12 items, overlaps in [0, 1] and `symmetric`/`asymmetric` only.
 - Real LLM backends (OpenAI, Anthropic, Gemini, OpenAI-compatible) require an API key. If a provider call fails mid-run, the move is replayed by the simulator and tagged `[simulator fallback: …]` in the transcript.
-- `base_url` for OpenAI-compatible agents is called by the server, so keep the backend on localhost or restrict that field before deploying.
+- `base_url` (OpenAI-compatible agents) must be `https://` to a public host, or `http://localhost` for a local model server. Private and link-local IP addresses are refused. Hostnames are not resolved before the request, so a hostname that points at a private address is not caught; keep the backend off untrusted networks.
+- Default models: OpenAI `gpt-4o-mini`, Anthropic `claude-haiku-4-5`, Gemini `gemini-2.5-flash`, local `llama3.1`.
+- Tests: `python -m pytest backend/tests -v` (44 tests; HTTP for LLM providers is mocked, so no API keys are needed).
