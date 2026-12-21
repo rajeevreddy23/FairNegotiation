@@ -28,6 +28,14 @@ const PROVIDERS: { value: LLMProvider; label: string }[] = [
   { value: 'openai_compatible', label: 'a local OpenAI-compatible server' },
 ];
 
+const DEFAULT_MODEL: Record<LLMProvider, string> = {
+  simulated: 'fairnegotiate-sim-v1',
+  openai: 'gpt-4o-mini',
+  anthropic: 'claude-haiku-4-5',
+  gemini: 'gemini-2.5-flash',
+  openai_compatible: 'llama3.1',
+};
+
 const ACTION_VERB: Record<OfferAction, string> = {
   propose: 'opens with',
   counter: 'counters with',
@@ -41,7 +49,7 @@ export const LiveMarketplace: React.FC = () => {
   const [buyerStrategy, setBuyerStrategy] = useState<AgentStrategy>('analytical');
   const [sellerStrategy, setSellerStrategy] = useState<AgentStrategy>('balanced');
   const [provider, setProvider] = useState<LLMProvider>('simulated');
-  const [modelName, setModelName] = useState<string>('gpt-4o-mini');
+  const [modelName, setModelName] = useState<string>(DEFAULT_MODEL.simulated);
   const [apiKey, setApiKey] = useState<string>('');
   const [auditorFeedback, setAuditorFeedback] = useState<boolean>(false);
   const [showValues, setShowValues] = useState<boolean>(true);
@@ -97,7 +105,7 @@ export const LiveMarketplace: React.FC = () => {
 
     const common = {
       provider,
-      model: provider === 'simulated' ? 'fairnegotiate-sim-v1' : modelName,
+      model: provider === 'simulated' ? DEFAULT_MODEL.simulated : modelName.trim() || DEFAULT_MODEL[provider],
       api_key: apiKey.trim() || undefined,
       capability_level: 1.0,
     };
@@ -186,7 +194,7 @@ export const LiveMarketplace: React.FC = () => {
           ))}
         </select>
         , played by{' '}
-        <select aria-label="Agent backend" value={provider} disabled={running} onChange={(e) => setProvider(e.target.value as LLMProvider)}>
+        <select aria-label="Agent backend" value={provider} disabled={running} onChange={(e) => { const p = e.target.value as LLMProvider; setProvider(p); setModelName(DEFAULT_MODEL[p]); }}>
           {PROVIDERS.map((p) => (
             <option key={p.value} value={p.value}>{p.label}</option>
           ))}
@@ -198,7 +206,7 @@ export const LiveMarketplace: React.FC = () => {
         <div className="setup-extra">
           <label className="field">
             Model
-            <input type="text" value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder="gpt-4o-mini" />
+            <input type="text" value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder={DEFAULT_MODEL[provider]} />
           </label>
           <label className="field">
             API key (sent only to your own backend)

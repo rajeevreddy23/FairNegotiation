@@ -238,6 +238,14 @@ class StrategicSimulatedAgent(NegotiatorAgent):
         )
 
 
+DEFAULT_MODELS = {
+    LLMProvider.OPENAI: "gpt-4o-mini",
+    LLMProvider.ANTHROPIC: "claude-haiku-4-5",
+    LLMProvider.GEMINI: "gemini-2.5-flash",
+    LLMProvider.OPENAI_COMPATIBLE: "llama3.1",
+}
+
+
 class LLMNegotiatorAgent(NegotiatorAgent):
     """
     Real LLM-backed negotiator (OpenAI, Anthropic, Gemini, or OpenAI-compatible).
@@ -336,6 +344,7 @@ Rules:
             return await self._fallback_offer(round_number, history, auditor_hint, "no api key")
 
         prompt = self._build_prompt(round_number, history, auditor_hint)
+        model = self.config.model or DEFAULT_MODELS.get(self.config.provider, "")
         try:
             async with httpx.AsyncClient(timeout=25.0) as client:
                 if self.config.provider in (LLMProvider.OPENAI, LLMProvider.OPENAI_COMPATIBLE):
@@ -344,7 +353,7 @@ Rules:
                         f"{base_url}/chat/completions",
                         headers={"Authorization": f"Bearer {self.config.api_key}"},
                         json={
-                            "model": self.config.model,
+                            "model": model,
                             "messages": [{"role": "user", "content": prompt}],
                             "temperature": 0.3,
                         },
@@ -359,7 +368,7 @@ Rules:
                             "anthropic-version": "2023-06-01",
                         },
                         json={
-                            "model": self.config.model,
+                            "model": model,
                             "max_tokens": 512,
                             "messages": [{"role": "user", "content": prompt}],
                         },
@@ -367,7 +376,7 @@ Rules:
                     resp.raise_for_status()
                     text = resp.json()["content"][0]["text"]
                 elif self.config.provider == LLMProvider.GEMINI:
-                    model = self.config.model or "gemini-2.5-flash"
+                    pass
                     resp = await client.post(
                         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                         params={"key": self.config.api_key},
