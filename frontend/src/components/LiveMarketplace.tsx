@@ -25,7 +25,13 @@ const PROVIDERS: { value: LLMProvider; label: string }[] = [
   { value: 'openai', label: 'OpenAI' },
   { value: 'anthropic', label: 'Anthropic' },
   { value: 'gemini', label: 'Gemini' },
-  { value: 'openai_compatible', label: 'a local OpenAI-compatible server' },
+  { value: 'openai_compatible', label: 'an OpenAI-compatible service' },
+];
+
+const ENDPOINTS: { id: string; label: string; url: string; model: string }[] = [
+  { id: 'openrouter', label: 'OpenRouter', url: 'https://openrouter.ai/api/v1', model: 'meta-llama/llama-3.1-8b-instruct:free' },
+  { id: 'nvidia', label: 'NVIDIA NIM', url: 'https://integrate.api.nvidia.com/v1', model: 'meta/llama-3.1-8b-instruct' },
+  { id: 'ollama', label: 'Local Ollama', url: 'http://localhost:11434/v1', model: 'llama3.1' },
 ];
 
 const DEFAULT_MODEL: Record<LLMProvider, string> = {
@@ -51,6 +57,8 @@ export const LiveMarketplace: React.FC = () => {
   const [provider, setProvider] = useState<LLMProvider>('simulated');
   const [modelName, setModelName] = useState<string>(DEFAULT_MODEL.simulated);
   const [apiKey, setApiKey] = useState<string>('');
+  const [endpointId, setEndpointId] = useState<string>('openrouter');
+  const [baseUrl, setBaseUrl] = useState<string>(ENDPOINTS[0].url);
   const [auditorFeedback, setAuditorFeedback] = useState<boolean>(false);
   const [showValues, setShowValues] = useState<boolean>(true);
 
@@ -109,8 +117,9 @@ export const LiveMarketplace: React.FC = () => {
       api_key: apiKey.trim() || undefined,
       capability_level: 1.0,
     };
-    const buyerConfig: AgentConfig = { role: 'buyer', name: 'Buyer', strategy: buyerStrategy, ...common };
-    const sellerConfig: AgentConfig = { role: 'seller', name: 'Seller', strategy: sellerStrategy, ...common };
+    const compat = provider === 'openai_compatible' ? { base_url: baseUrl.trim() } : {};
+    const buyerConfig: AgentConfig = { role: 'buyer', name: 'Buyer', strategy: buyerStrategy, ...common, ...compat };
+    const sellerConfig: AgentConfig = { role: 'seller', name: 'Seller', strategy: sellerStrategy, ...common, ...compat };
 
     try {
       await streamNegotiation(
@@ -194,13 +203,39 @@ export const LiveMarketplace: React.FC = () => {
           ))}
         </select>
         , played by{' '}
-        <select aria-label="Agent backend" value={provider} disabled={running} onChange={(e) => { const p = e.target.value as LLMProvider; setProvider(p); setModelName(DEFAULT_MODEL[p]); }}>
+        <select aria-label="Agent backend" value={provider} disabled={running} onChange={(e) => { const p = e.target.value as LLMProvider; setProvider(p); setModelName(p === 'openai_compatible' ? ENDPOINTS[0].model : DEFAULT_MODEL[p]); if (p === 'openai_compatible') setBaseUrl(ENDPOINTS[0].url); }}>
           {PROVIDERS.map((p) => (
             <option key={p.value} value={p.value}>{p.label}</option>
           ))}
         </select>
         .
       </p>
+
+      {provider === 'openai_compatible' && (
+        <div className="setup-extra">
+          <label className="field">
+            Service
+            <select
+              value={endpointId}
+              disabled={running}
+              onChange={(e) => {
+                const ep = ENDPOINTS.find((x) => x.id === e.target.value) || ENDPOINTS[0];
+                setEndpointId(ep.id);
+                setBaseUrl(ep.url);
+                setModelName(ep.model);
+              }}
+            >
+              {ENDPOINTS.map((ep) => (
+                <option key={ep.id} value={ep.id}>{ep.label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Endpoint address
+            <input type="text" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
+          </label>
+        </div>
+      )}
 
       {provider !== 'simulated' && (
         <div className="setup-extra">

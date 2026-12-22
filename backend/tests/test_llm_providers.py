@@ -105,3 +105,21 @@ def test_safe_base_url_is_accepted(url):
     from fairnegotiate.agents import validate_base_url
 
     assert validate_base_url(url).startswith(("http://localhost", "https://"))
+
+
+@pytest.mark.parametrize(
+    "base",
+    ["https://openrouter.ai/api/v1", "https://integrate.api.nvidia.com/v1", "http://localhost:11434/v1"],
+)
+def test_openai_compatible_calls_the_chosen_endpoint(monkeypatch, base):
+    seen = []
+    _patch(monkeypatch, LLMProvider.OPENAI_COMPATIBLE, json.dumps(GOOD_JSON), seen=seen)
+    cfg = AgentConfig(role=AgentRole.BUYER, name="B", provider=LLMProvider.OPENAI_COMPATIBLE,
+                      model="some/model", api_key="k", base_url=base)
+    agent = LLMNegotiatorAgent(config=cfg, items=SC.items, private_valuations=SC.buyer_valuations,
+                               reservation_value=SC.buyer_reservation, max_rounds=SC.max_rounds)
+    offer = asyncio.run(agent.generate_offer(1, []))
+    url, kw = seen[0]
+    assert url == f"{base}/chat/completions"
+    assert kw["json"]["model"] == "some/model"
+    assert "simulator fallback" not in (offer.reasoning_summary or "")
