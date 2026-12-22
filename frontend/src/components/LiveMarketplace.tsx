@@ -30,7 +30,7 @@ const PROVIDERS: { value: LLMProvider; label: string }[] = [
 
 const ENDPOINTS: { id: string; label: string; url: string; model: string }[] = [
   { id: 'openrouter', label: 'OpenRouter', url: 'https://openrouter.ai/api/v1', model: 'meta-llama/llama-3.1-8b-instruct:free' },
-  { id: 'nvidia', label: 'NVIDIA NIM', url: 'https://integrate.api.nvidia.com/v1', model: 'meta/llama-3.1-8b-instruct' },
+  { id: 'nvidia', label: 'NVIDIA NIM', url: 'https://integrate.api.nvidia.com/v1', model: 'nvidia/nemotron-3.5-bolt-e4b' },
   { id: 'ollama', label: 'Local Ollama', url: 'http://localhost:11434/v1', model: 'llama3.1' },
 ];
 
