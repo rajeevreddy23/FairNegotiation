@@ -11,7 +11,7 @@ from .models import (
     OfferAction,
     ScenarioConfig,
 )
-from .verification import verify_outcome
+from .verification import enumerate_allocation_space, verify_outcome
 
 
 async def stream_negotiation(
@@ -50,6 +50,13 @@ async def stream_negotiation(
     )
     agreed = False
     auditor_hint: Optional[str] = None
+    precomputed_allocs = enumerate_allocation_space(
+        items=scenario.items,
+        buyer_valuations=scenario.buyer_valuations,
+        seller_valuations=scenario.seller_valuations,
+        buyer_reservation=scenario.buyer_reservation,
+        seller_reservation=scenario.seller_reservation,
+    )
 
     for round_num in range(1, scenario.max_rounds + 1):
         speaker_agent = buyer if round_num % 2 == 1 else seller
@@ -71,6 +78,7 @@ async def stream_negotiation(
             agreed=True,
             buyer_reservation=scenario.buyer_reservation,
             seller_reservation=scenario.seller_reservation,
+            precomputed_allocations=precomputed_allocs,
         )
 
         round_record = NegotiationRound(

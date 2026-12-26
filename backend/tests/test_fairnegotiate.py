@@ -199,3 +199,43 @@ def test_fastapi_endpoints():
     )
     assert neg_resp.status_code == 200
     assert neg_resp.json()["verdict"]["pareto_frontier"]
+
+    prov_resp = client.get("/api/providers")
+    assert prov_resp.status_code == 200
+    assert "openrouter" in prov_resp.json()
+    assert "nvidia" in prov_resp.json()
+
+
+def test_accept_action_integrity():
+    from fairnegotiate.agents import LLMNegotiatorAgent
+    from fairnegotiate.models import NegotiationRound, Offer, OfferAction
+
+    s0 = get_preset_scenarios()[0]
+    cfg = AgentConfig(role=AgentRole.SELLER, name="Seller", provider=LLMProvider.OPENROUTER)
+    agent = LLMNegotiatorAgent(cfg, s0.items, s0.seller_valuations, s0.seller_reservation, s0.max_rounds)
+
+    # Cannot accept on round 1 when history is empty
+    all_ids = [i.id for i in s0.items]
+    fake_accept = f'{{"action": "accept", "buyer_items": {all_ids[:3]!r}, "seller_items": {all_ids[3:]!r}, "message": "Accept"}}'.replace("'", '"')
+    assert agent._parse_and_validate_offer(fake_accept, []) is None
+
+    # When history exists, accepting must lock to history[-1]'s exact partition even if LLM alters items
+    prior_b = all_ids[:2]
+    prior_s = all_ids[2:]
+    prior_round = NegotiationRound(
+        round_number=1,
+        speaker=AgentRole.BUYER,
+        agent_name="Buyer",
+        offer=Offer(action=OfferAction.PROPOSE, buyer_items=prior_b, seller_items=prior_s, message="Hi"),
+        buyer_utility_at_offer=50.0,
+        seller_utility_at_offer=50.0,
+        is_pareto_at_offer=True,
+        is_ef_at_offer=True,
+        nsw_at_offer=50.0,
+        efficiency_gap_at_offer=0.0,
+    )
+    parsed = agent._parse_and_validate_offer(fake_accept, [prior_round])
+    assert parsed is not None
+    assert parsed.action == OfferAction.ACCEPT
+    assert parsed.buyer_items == prior_b
+    assert parsed.seller_items == prior_s

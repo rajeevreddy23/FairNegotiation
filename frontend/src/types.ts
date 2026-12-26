@@ -1,6 +1,6 @@
 export type AgentRole = 'buyer' | 'seller';
 export type OfferAction = 'propose' | 'counter' | 'accept' | 'walk_away';
-export type LLMProvider = 'simulated' | 'openai' | 'anthropic' | 'gemini' | 'openai_compatible';
+export type LLMProvider = 'simulated' | 'openrouter' | 'nvidia' | 'openai' | 'anthropic' | 'gemini' | 'openai_compatible';
 export type AgentStrategy = 'balanced' | 'analytical' | 'aggressive' | 'conceding' | 'unconstrained';
 
 export interface Item {

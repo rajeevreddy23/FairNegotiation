@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { fetchScenarios, streamNegotiation, verifyAllocation } from '../api';
+import { fetchProviders, fetchScenarios, streamNegotiation, verifyAllocation } from '../api';
 import {
   AgentConfig,
   AgentStrategy,
@@ -13,40 +13,38 @@ import {
 import { VerdictPanel } from './VerdictPanel';
 
 const STRATEGIES: { value: AgentStrategy; label: string }[] = [
-  { value: 'analytical', label: 'analytically' },
-  { value: 'balanced', label: 'evenly' },
-  { value: 'aggressive', label: 'aggressively' },
-  { value: 'conceding', label: 'by conceding' },
-  { value: 'unconstrained', label: 'without constraints' },
+  { value: 'analytical', label: 'Analytical (Pareto-Seeking)' },
+  { value: 'balanced', label: 'Balanced' },
+  { value: 'aggressive', label: 'Aggressive' },
+  { value: 'conceding', label: 'Conceding' },
+  { value: 'unconstrained', label: 'Unconstrained (Baseline)' },
 ];
 
 const PROVIDERS: { value: LLMProvider; label: string }[] = [
-  { value: 'simulated', label: 'the built-in simulator' },
+  { value: 'openrouter', label: 'OpenRouter' },
+  { value: 'nvidia', label: 'NVIDIA NIM' },
+  { value: 'simulated', label: 'Built-in Strategic Simulator' },
   { value: 'openai', label: 'OpenAI' },
   { value: 'anthropic', label: 'Anthropic' },
-  { value: 'gemini', label: 'Gemini' },
-  { value: 'openai_compatible', label: 'an OpenAI-compatible service' },
-];
-
-const ENDPOINTS: { id: string; label: string; url: string; model: string }[] = [
-  { id: 'openrouter', label: 'OpenRouter', url: 'https://openrouter.ai/api/v1', model: 'meta-llama/llama-3.1-8b-instruct:free' },
-  { id: 'nvidia', label: 'NVIDIA NIM', url: 'https://integrate.api.nvidia.com/v1', model: 'nvidia/nemotron-3.5-bolt-e4b' },
-  { id: 'ollama', label: 'Local Ollama', url: 'http://localhost:11434/v1', model: 'llama3.1' },
+  { value: 'gemini', label: 'Google Gemini' },
+  { value: 'openai_compatible', label: 'OpenAI-Compatible (Local)' },
 ];
 
 const DEFAULT_MODEL: Record<LLMProvider, string> = {
   simulated: 'fairnegotiate-sim-v1',
+  openrouter: 'openai/gpt-4o-mini',
+  nvidia: 'qwen/qwen4-35b-a3b',
   openai: 'gpt-4o-mini',
   anthropic: 'claude-haiku-4-5',
   gemini: 'gemini-2.5-flash',
   openai_compatible: 'llama3.1',
 };
 
-const ACTION_VERB: Record<OfferAction, string> = {
-  propose: 'opens with',
-  counter: 'counters with',
-  accept: 'accepts',
-  walk_away: 'walks away',
+const ACTION_LABEL: Record<OfferAction, string> = {
+  propose: 'PROPOSE',
+  counter: 'COUNTER',
+  accept: 'ACCEPT',
+  walk_away: 'WALK AWAY',
 };
 
 export const LiveMarketplace: React.FC = () => {
@@ -55,10 +53,10 @@ export const LiveMarketplace: React.FC = () => {
   const [buyerStrategy, setBuyerStrategy] = useState<AgentStrategy>('analytical');
   const [sellerStrategy, setSellerStrategy] = useState<AgentStrategy>('balanced');
   const [provider, setProvider] = useState<LLMProvider>('simulated');
+  const [serverProviders, setServerProviders] = useState<Record<string, { configured: boolean; default_model: string }>>({});
   const [modelName, setModelName] = useState<string>(DEFAULT_MODEL.simulated);
   const [apiKey, setApiKey] = useState<string>('');
-  const [endpointId, setEndpointId] = useState<string>('openrouter');
-  const [baseUrl, setBaseUrl] = useState<string>(ENDPOINTS[0].url);
+  const [baseUrl, setBaseUrl] = useState<string>('http://localhost:11434/v1');
   const [auditorFeedback, setAuditorFeedback] = useState<boolean>(false);
   const [showValues, setShowValues] = useState<boolean>(true);
 
@@ -71,7 +69,6 @@ export const LiveMarketplace: React.FC = () => {
   const runIdRef = useRef(0);
   const finalDoneRef = useRef(false);
 
-  // Cancel any in-flight negotiation when this tab is closed.
   useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
@@ -80,12 +77,22 @@ export const LiveMarketplace: React.FC = () => {
         setScenarios(list);
         if (list.length > 0) setSelectedId(list[0].id);
       })
-      .catch((err) => setError(`Could not reach the backend. Start it with "uvicorn app:app --port 8000". (${err.message})`));
+      .catch((err) => setError(`Backend unreachable: ${err.message}`));
+
+    fetchProviders().then((p) => {
+      setServerProviders(p);
+      if (p.nvidia?.configured) {
+        setProvider('nvidia');
+        setModelName(p.nvidia.default_model || DEFAULT_MODEL.nvidia);
+      } else if (p.openrouter?.configured) {
+        setProvider('openrouter');
+        setModelName(p.openrouter.default_model || DEFAULT_MODEL.openrouter);
+      }
+    });
   }, []);
 
   const scenario = scenarios.find((s) => s.id === selectedId) || null;
   const itemNames = Object.fromEntries((scenario?.items || []).map((i) => [i.id, i.name]));
-  const names = (ids: string[]) => (ids.length ? ids.map((id) => itemNames[id] || id).join(', ') : 'nothing');
 
   const handleReset = () => {
     setRounds([]);
@@ -94,13 +101,14 @@ export const LiveMarketplace: React.FC = () => {
     setError(null);
   };
 
-  const needsKey = provider !== 'simulated' && !apiKey.trim();
+  const serverHasKey = Boolean(serverProviders[provider]?.configured);
+  const needsKey = provider !== 'simulated' && !apiKey.trim() && !serverHasKey;
 
   const handleStart = async () => {
     if (!scenario) return;
     handleReset();
     if (needsKey) {
-      setError('Enter an API key for this provider, or switch to the built-in simulator.');
+      setError('Enter an API key for this provider or switch to the Built-in Strategic Simulator.');
       return;
     }
     finalDoneRef.current = false;
@@ -111,271 +119,376 @@ export const LiveMarketplace: React.FC = () => {
     const runId = ++runIdRef.current;
     const isCurrent = () => runIdRef.current === runId && !controller.signal.aborted;
 
-    const common = {
+    const model = provider === 'simulated' ? DEFAULT_MODEL.simulated : modelName.trim() || DEFAULT_MODEL[provider];
+    const buyerConfig: AgentConfig = {
+      role: 'buyer',
+      name: 'Buyer',
       provider,
-      model: provider === 'simulated' ? DEFAULT_MODEL.simulated : modelName.trim() || DEFAULT_MODEL[provider],
+      model,
+      strategy: buyerStrategy,
       api_key: apiKey.trim() || undefined,
+      base_url: provider === 'openai_compatible' ? baseUrl.trim() || undefined : undefined,
       capability_level: 1.0,
     };
-    const compat = provider === 'openai_compatible' ? { base_url: baseUrl.trim() } : {};
-    const buyerConfig: AgentConfig = { role: 'buyer', name: 'Buyer', strategy: buyerStrategy, ...common, ...compat };
-    const sellerConfig: AgentConfig = { role: 'seller', name: 'Seller', strategy: sellerStrategy, ...common, ...compat };
+    const sellerConfig: AgentConfig = {
+      role: 'seller',
+      name: 'Seller',
+      provider,
+      model,
+      strategy: sellerStrategy,
+      api_key: apiKey.trim() || undefined,
+      base_url: provider === 'openai_compatible' ? baseUrl.trim() || undefined : undefined,
+      capability_level: 1.0,
+    };
 
     try {
       await streamNegotiation(
         { scenario, buyer_config: buyerConfig, seller_config: sellerConfig, enable_auditor_feedback: auditorFeedback },
         {
-          onRound: async (r) => {
+          onRound: (r) => {
             if (!isCurrent()) return;
             setRounds((prev) => [...prev, r]);
-            try {
-              const v = await verifyAllocation({
-                items: scenario.items,
-                buyer_valuations: scenario.buyer_valuations,
-                seller_valuations: scenario.seller_valuations,
-                buyer_items: r.offer.buyer_items,
-                seller_items: r.offer.seller_items,
-                agreed: true,
-                buyer_reservation: scenario.buyer_reservation,
-                seller_reservation: scenario.seller_reservation,
-              });
-              // Ignore late previews once the run has finished or been replaced.
-              if (isCurrent() && !finalDoneRef.current) setLiveVerdict(v);
-            } catch {
-              // A missed preview only means the side panel lags one round.
-            }
+            verifyAllocation({
+              items: scenario.items,
+              buyer_valuations: scenario.buyer_valuations,
+              seller_valuations: scenario.seller_valuations,
+              buyer_items: r.offer.buyer_items,
+              seller_items: r.offer.seller_items,
+              agreed: true,
+              buyer_reservation: scenario.buyer_reservation,
+              seller_reservation: scenario.seller_reservation,
+            })
+              .then((v) => {
+                if (isCurrent() && !finalDoneRef.current) setLiveVerdict(v);
+              })
+              .catch(() => {});
           },
           onComplete: (res) => {
             if (!isCurrent()) return;
             finalDoneRef.current = true;
             setFinalResult(res);
             setLiveVerdict(res.verdict);
+            setRunning(false);
           },
           onError: (msg) => {
-            if (isCurrent()) setError(msg);
+            if (!isCurrent()) return;
+            setError(msg);
+            setRunning(false);
           },
         },
         controller.signal,
       );
     } catch (err) {
-      if (isCurrent()) setError(err instanceof Error ? err.message : 'The negotiation failed.');
-    } finally {
-      if (runIdRef.current === runId) setRunning(false);
+      if (!isCurrent()) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setError(err instanceof Error ? err.message : 'Negotiation failed.');
+      setRunning(false);
     }
   };
 
   const maxVal = scenario
-    ? Math.max(1, ...scenario.items.map((i) => Math.max(scenario.buyer_valuations[i.id] ?? 0, scenario.seller_valuations[i.id] ?? 0)))
+    ? Math.max(1, ...Object.values(scenario.buyer_valuations), ...Object.values(scenario.seller_valuations))
     : 1;
 
-  const outcomeText = finalResult
-    ? finalResult.status === 'agreed'
-      ? `Agreed after ${finalResult.total_rounds} rounds.`
-      : finalResult.status === 'walked_away'
-      ? `No deal. A side walked away in round ${finalResult.total_rounds}.`
-      : `No agreement within ${finalResult.total_rounds} rounds. The audit below covers the last offer on the table.`
-    : null;
-
   return (
-    <section className="section">
-      <h2>Run a negotiation</h2>
-      <p className="lede">
-        Pick who plays how, then watch the offers arrive. The audit updates after every offer.
-      </p>
-
-      <p className="setup">
-        The buyer negotiates{' '}
-        <select aria-label="Buyer style" value={buyerStrategy} disabled={running} onChange={(e) => setBuyerStrategy(e.target.value as AgentStrategy)}>
-          {STRATEGIES.map((st) => (
-            <option key={st.value} value={st.value}>{st.label}</option>
-          ))}
-        </select>{' '}
-        and the seller negotiates{' '}
-        <select aria-label="Seller style" value={sellerStrategy} disabled={running} onChange={(e) => setSellerStrategy(e.target.value as AgentStrategy)}>
-          {STRATEGIES.map((st) => (
-            <option key={st.value} value={st.value}>{st.label}</option>
-          ))}
-        </select>
-        . The deal is{' '}
-        <select aria-label="Scenario" value={selectedId} disabled={running} onChange={(e) => { setSelectedId(e.target.value); handleReset(); }}>
-          {scenarios.map((s) => (
-            <option key={s.id} value={s.id}>{s.title}</option>
-          ))}
-        </select>
-        , played by{' '}
-        <select aria-label="Agent backend" value={provider} disabled={running} onChange={(e) => { const p = e.target.value as LLMProvider; setProvider(p); setModelName(p === 'openai_compatible' ? ENDPOINTS[0].model : DEFAULT_MODEL[p]); if (p === 'openai_compatible') setBaseUrl(ENDPOINTS[0].url); }}>
-          {PROVIDERS.map((p) => (
-            <option key={p.value} value={p.value}>{p.label}</option>
-          ))}
-        </select>
-        .
-      </p>
-
-      {provider === 'openai_compatible' && (
-        <div className="setup-extra">
-          <label className="field">
-            Service
-            <select
-              value={endpointId}
-              disabled={running}
-              onChange={(e) => {
-                const ep = ENDPOINTS.find((x) => x.id === e.target.value) || ENDPOINTS[0];
-                setEndpointId(ep.id);
-                setBaseUrl(ep.url);
-                setModelName(ep.model);
-              }}
-            >
-              {ENDPOINTS.map((ep) => (
-                <option key={ep.id} value={ep.id}>{ep.label}</option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            Endpoint address
-            <input type="text" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
-          </label>
+    <div>
+      <div className="page-header">
+        <div>
+          <h2>Live Bartering Marketplace</h2>
+          <p>Agents bargain under hidden private valuations while the mechanism-design auditor verifies every round.</p>
         </div>
-      )}
-
-      {provider !== 'simulated' && (
-        <div className="setup-extra">
-          <label className="field">
-            Model
-            <input type="text" value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder={DEFAULT_MODEL[provider]} />
-          </label>
-          <label className="field">
-            API key (sent only to your own backend)
-            <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} autoComplete="off" />
-          </label>
-        </div>
-      )}
-
-      <label className="check">
-        <input type="checkbox" checked={auditorFeedback} disabled={running} onChange={(e) => setAuditorFeedback(e.target.checked)} />
-        Let the auditor tell agents when an offer wastes value (it never reveals the other side&apos;s numbers)
-      </label>
-
-      <div className="actions">
-        <button className="btn" onClick={handleStart} disabled={running || !scenario || needsKey}>
-          {running ? 'Negotiating…' : 'Start negotiation'}
-        </button>
-        <button className="btn quiet" onClick={handleReset} disabled={running || (rounds.length === 0 && !error)}>
-          Clear
-        </button>
+        {finalResult && (
+          <span className={`badge ${finalResult.status === 'agreed' ? 'badge-good' : 'badge-bad'}`}>
+            {finalResult.status === 'agreed'
+              ? `Deal Agreed · ${finalResult.total_rounds} Rounds`
+              : `${finalResult.status.replace('_', ' ')} · ${finalResult.total_rounds} Rounds`}
+          </span>
+        )}
       </div>
 
-      {scenario && (
-        <p className="scenario-note num">
-          {scenario.description} Overlap in what the two sides want: {(scenario.valuation_overlap * 100).toFixed(0)}%.
-          Up to {scenario.max_rounds} rounds.
-        </p>
-      )}
+      {/* Control Toolbar Card */}
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div className="form-grid">
+          <div className="field">
+            <label className="field-label">Scenario</label>
+            <select
+              value={selectedId}
+              disabled={running}
+              onChange={(e) => {
+                setSelectedId(e.target.value);
+                handleReset();
+              }}
+            >
+              {scenarios.map((s) => (
+                <option key={s.id} value={s.id}>{s.title}</option>
+              ))}
+            </select>
+          </div>
 
-      {error && <p className="problem" role="alert">{error}</p>}
+          <div className="field">
+            <label className="field-label">Buyer Strategy</label>
+            <select value={buyerStrategy} disabled={running} onChange={(e) => setBuyerStrategy(e.target.value as AgentStrategy)}>
+              {STRATEGIES.map((st) => (
+                <option key={st.value} value={st.value}>{st.label}</option>
+              ))}
+            </select>
+          </div>
 
-      {scenario && (
-        <div className="values">
-          <div className="values-head">
-            <div>
-              <h3 className="block-title">What each side really values</h3>
-              <p className="block-note">
-                Each agent sees only its own numbers. The auditor sees both, and uses them to judge the result.
-                Walk-away value: buyer {scenario.buyer_reservation}, seller {scenario.seller_reservation}.
-              </p>
+          <div className="field">
+            <label className="field-label">Seller Strategy</label>
+            <select value={sellerStrategy} disabled={running} onChange={(e) => setSellerStrategy(e.target.value as AgentStrategy)}>
+              {STRATEGIES.map((st) => (
+                <option key={st.value} value={st.value}>{st.label}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="field">
+            <label className="field-label">LLM Provider</label>
+            <select
+              value={provider}
+              disabled={running}
+              onChange={(e) => {
+                const p = e.target.value as LLMProvider;
+                setProvider(p);
+                setModelName(serverProviders[p]?.default_model || DEFAULT_MODEL[p]);
+              }}
+            >
+              {PROVIDERS.map((p) => (
+                <option key={p.value} value={p.value}>{p.label}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {provider !== 'simulated' && (
+          <div className="form-grid" style={{ marginTop: 12 }}>
+            <div className="field">
+              <label className="field-label">Model ID</label>
+              <input
+                type="text"
+                value={modelName}
+                disabled={running}
+                onChange={(e) => setModelName(e.target.value)}
+                placeholder={DEFAULT_MODEL[provider]}
+              />
             </div>
-            <button className="link" onClick={() => setShowValues(!showValues)}>
-              {showValues ? 'Hide' : 'Show'}
+            <div className="field">
+              <label className="field-label">
+                API Key{' '}
+                {serverHasKey && <span className="badge badge-good" style={{ marginLeft: 6 }}>Configured in .env</span>}
+              </label>
+              <input
+                type="password"
+                value={apiKey}
+                disabled={running}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={serverHasKey ? 'Using server .env key (optional override)' : 'Enter API key'}
+                autoComplete="off"
+              />
+            </div>
+            {provider === 'openai_compatible' && (
+              <div className="field">
+                <label className="field-label">Base URL</label>
+                <input
+                  type="text"
+                  value={baseUrl}
+                  disabled={running}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  placeholder="http://localhost:11434/v1"
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="toolbar-footer">
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center' }}>
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={auditorFeedback}
+                disabled={running}
+                onChange={(e) => setAuditorFeedback(e.target.checked)}
+              />
+              Enable non-leaking efficiency hints
+            </label>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowValues(!showValues)}>
+              {showValues ? 'Hide Private Valuations' : 'Show Private Valuations'}
             </button>
           </div>
 
-          {showValues && (
-            <div className="values-grid num">
-              <div className="vrow head">
-                <div>Item</div>
-                <div className="mid"><span>Buyer</span><span>Seller</span></div>
-                <div>Wants it more</div>
-              </div>
-              {scenario.items.map((item) => {
-                const bv = scenario.buyer_valuations[item.id] ?? 0;
-                const sv = scenario.seller_valuations[item.id] ?? 0;
-                return (
-                  <div className="vrow" key={item.id}>
-                    <div className="name">
-                      {item.name}
-                      <small>{item.category}</small>
-                    </div>
-                    <div>
-                      <div className="back2back">
-                        <div className="l" style={{ width: `${(bv / maxVal) * 100}%` }} />
-                        <div className="r" style={{ width: `${(sv / maxVal) * 100}%` }} />
-                      </div>
-                      <div className="vals-num"><span>{bv.toFixed(1)}</span><span>{sv.toFixed(1)}</span></div>
-                    </div>
-                    <div className="wins">{bv > sv ? 'Buyer' : sv > bv ? 'Seller' : 'Neither, equal'}</div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleReset}
+              disabled={running || (rounds.length === 0 && !error)}
+            >
+              Reset
+            </button>
+            <button type="button" className="btn btn-primary" onClick={handleStart} disabled={running || !scenario || needsKey}>
+              {running ? 'Negotiating…' : 'Start Negotiation'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {error && (
+        <div className="alert alert-bad" role="alert">
+          {error}
         </div>
       )}
 
-      <div className="split">
-        <div>
-          <h3 className="block-title">Offers so far</h3>
+      {/* Private Valuation Matrix */}
+      {showValues && scenario && (
+        <div className="card" style={{ marginBottom: 18 }}>
+          <div className="card-head">
+            <div>
+              <h3 className="card-title">Private Valuation Matrix (Auditor X-Ray)</h3>
+              <span className="card-subtitle">
+                {scenario.description} · Overlap {(scenario.valuation_overlap * 100).toFixed(0)}% · Max {scenario.max_rounds} rounds
+              </span>
+            </div>
+            <span className="badge badge-neutral num">
+              Walk-away: Buyer {scenario.buyer_reservation} · Seller {scenario.seller_reservation}
+            </span>
+          </div>
+
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Category</th>
+                  <th>Buyer Private Value</th>
+                  <th>Seller Private Value</th>
+                  <th>Higher Valuer</th>
+                </tr>
+              </thead>
+              <tbody>
+                {scenario.items.map((item) => {
+                  const bv = scenario.buyer_valuations[item.id] ?? 0;
+                  const sv = scenario.seller_valuations[item.id] ?? 0;
+                  return (
+                    <tr key={item.id}>
+                      <td><strong>{item.name}</strong></td>
+                      <td><span className="badge badge-neutral">{item.category}</span></td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <span className="num" style={{ width: 34, color: 'var(--buyer)', fontWeight: 600 }}>{bv.toFixed(0)}</span>
+                          <div className="val-bar-track">
+                            <div className="val-bar-fill-buyer" style={{ width: `${(bv / maxVal) * 100}%` }} />
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <span className="num" style={{ width: 34, color: 'var(--seller)', fontWeight: 600 }}>{sv.toFixed(0)}</span>
+                          <div className="val-bar-track">
+                            <div className="val-bar-fill-seller" style={{ width: `${(sv / maxVal) * 100}%` }} />
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <span className={`badge ${bv >= sv ? 'badge-buyer' : 'badge-seller'}`}>
+                          {bv > sv ? 'Buyer' : sv > bv ? 'Seller' : 'Tie'}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Main Workspace: Transcript + Verdict */}
+      <div className="workspace-grid">
+        <div className="card">
+          <div className="card-head">
+            <div>
+              <h3 className="card-title">Negotiation Transcript</h3>
+              <span className="card-subtitle">Live structured offers and round-by-round fairness audit</span>
+            </div>
+            <span className="badge badge-neutral num">{rounds.length} rounds</span>
+          </div>
 
           {rounds.length === 0 ? (
-            <p className="empty">
-              Nothing yet. Start a negotiation and each offer will appear here with a plain check of whether it wastes
-              value or leaves someone envious.
-            </p>
+            <div className="empty-state">
+              Click <strong>Start Negotiation</strong> above to run a live multi-agent negotiation and inspect each offer.
+            </div>
           ) : (
-            <div className="transcript">
-              {rounds.map((r) => {
-                const fallback = r.offer.reasoning_summary?.startsWith('[simulator fallback');
-                return (
-                  <article key={r.round_number} className={`turn ${r.speaker}`}>
-                    <div className="turn-head">
-                      Round {r.round_number}: <b>{r.agent_name}</b> {ACTION_VERB[r.offer.action]}
+            <div className="feed">
+              {rounds.map((r) => (
+                <div key={r.round_number} className={`msg-card ${r.speaker}`}>
+                  <div className="msg-top">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span className={`badge ${r.speaker === 'buyer' ? 'badge-buyer' : 'badge-seller'}`}>
+                        Round {r.round_number} · {r.agent_name}
+                      </span>
+                      <span className="badge badge-neutral num">{ACTION_LABEL[r.offer.action]}</span>
                     </div>
-                    <p className="turn-msg">{r.offer.message}</p>
-                    <p className="turn-take">
-                      <b className="b">Buyer takes</b> {names(r.offer.buyer_items)}.<br />
-                      <b className="s">Seller takes</b> {names(r.offer.seller_items)}.
+
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <span className={`badge ${r.is_pareto_at_offer ? 'badge-good' : 'badge-warn'}`}>
+                        {r.is_pareto_at_offer ? 'Pareto-Optimal' : `Gap ${(r.efficiency_gap_at_offer * 100).toFixed(0)}%`}
+                      </span>
+                      <span className={`badge ${r.is_ef_at_offer ? 'badge-good' : 'badge-bad'}`}>
+                        {r.is_ef_at_offer ? 'Envy-Free' : 'Envious'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="msg-body">{r.offer.message}</p>
+
+                  {r.offer.reasoning_summary?.startsWith('[simulator fallback:') && (
+                    <p style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8 }}>
+                      Fallback: model response timed out or failed validation; simulator supplied this move.
                     </p>
-                    <p className="turn-check num">
-                      {r.is_pareto_at_offer ? (
-                        <span className="ok">Efficient</span>
+                  )}
+
+                  <div className="bundle-grid">
+                    <div className="bundle-line">
+                      <strong style={{ color: 'var(--buyer)', minWidth: 48 }}>Buyer:</strong>
+                      {r.offer.buyer_items.length === 0 ? (
+                        <span style={{ color: 'var(--text-muted)' }}>None</span>
                       ) : (
-                        <span className="no">Leaves {(r.efficiency_gap_at_offer * 100).toFixed(0)}% of the value unused</span>
+                        r.offer.buyer_items.map((id) => (
+                          <span key={id} className="chip">{itemNames[id] || id}</span>
+                        ))
                       )}
-                      {'; '}
-                      {r.is_ef_at_offer ? <span className="ok">envy-free</span> : <span className="no">someone would envy the other bundle</span>}
-                      .
-                    </p>
-                    {fallback && (
-                      <p className="turn-note">The model call failed, so the simulator made this move instead.</p>
-                    )}
-                  </article>
-                );
-              })}
-              {outcomeText && <p className="outcome-line">{outcomeText}</p>}
+                    </div>
+                    <div className="bundle-line">
+                      <strong style={{ color: 'var(--seller)', minWidth: 48 }}>Seller:</strong>
+                      {r.offer.seller_items.length === 0 ? (
+                        <span style={{ color: 'var(--text-muted)' }}>None</span>
+                      ) : (
+                        r.offer.seller_items.map((id) => (
+                          <span key={id} className="chip">{itemNames[id] || id}</span>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>
 
-        <div className="sticky">
-          <h3 className="block-title">Audit</h3>
+        <div className="sticky-col">
           {liveVerdict ? (
             <VerdictPanel verdict={liveVerdict} rounds={rounds} />
           ) : (
-            <p className="empty">
-              The audit appears once the first offer is made: whether it is efficient, who would envy whom, and where it
-              sits among every possible split.
-            </p>
+            <div className="card">
+              <div className="empty-state">
+                The mechanism-design fairness verdict and Pareto frontier chart will appear here as soon as the first offer arrives.
+              </div>
+            </div>
           )}
         </div>
       </div>
-    </section>
+    </div>
   );
 };

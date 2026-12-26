@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import random
 import re
 from abc import ABC, abstractmethod
@@ -18,6 +19,31 @@ from .models import (
     Offer,
     OfferAction,
 )
+
+
+DEFAULT_MODELS = {
+    LLMProvider.OPENROUTER: "openai/gpt-4o-mini",
+    LLMProvider.NVIDIA: "qwen/qwen4-35b-a3b",
+    LLMProvider.OPENAI: "gpt-4o-mini",
+    LLMProvider.ANTHROPIC: "claude-3-5-sonnet-latest",
+    LLMProvider.GEMINI: "gemini-2.5-flash",
+    LLMProvider.OPENAI_COMPATIBLE: "gpt-4o-mini",
+}
+
+PROVIDER_ENV_KEYS = {
+    LLMProvider.OPENROUTER: "OPENROUTER_API_KEY",
+    LLMProvider.NVIDIA: "NVIDIA_API_KEY",
+    LLMProvider.OPENAI: "OPENAI_API_KEY",
+    LLMProvider.ANTHROPIC: "ANTHROPIC_API_KEY",
+    LLMProvider.GEMINI: "GEMINI_API_KEY",
+    LLMProvider.OPENAI_COMPATIBLE: "OPENAI_API_KEY",
+}
+
+PROVIDER_BASE_URLS = {
+    LLMProvider.OPENROUTER: "https://openrouter.ai/api/v1",
+    LLMProvider.NVIDIA: "https://integrate.api.nvidia.com/v1",
+    LLMProvider.OPENAI: "https://api.openai.com/v1",
+}
 
 
 class NegotiatorAgent(ABC):
@@ -338,11 +364,30 @@ Rules:
   "reasoning_summary": "Brief private rationale"
 }}"""
 
-    def _parse_and_validate_offer(self, raw_text: str) -> Optional[Offer]:
+    def _parse_and_validate_offer(
+        self,
+        raw_text: str,
+        history: List[NegotiationRound],
+    ) -> Optional[Offer]:
         match = re.search(r"\{[\s\S]*\}", raw_text)
         if not match:
             return None
         data = json.loads(match.group(0))
+        action = OfferAction(data["action"])
+
+        if action == OfferAction.ACCEPT:
+            if not history:
+                return None
+            # Accepting must lock to the opponent's exact last proposed partition
+            last_offer = history[-1].offer
+            return Offer(
+                action=OfferAction.ACCEPT,
+                buyer_items=list(last_offer.buyer_items),
+                seller_items=list(last_offer.seller_items),
+                message=str(data.get("message", "Offer accepted.")),
+                reasoning_summary=str(data.get("reasoning_summary", "")),
+            )
+
         b_items = list(data.get("buyer_items", []))
         s_items = list(data.get("seller_items", []))
         if set(b_items) & set(s_items):
@@ -350,7 +395,7 @@ Rules:
         if (set(b_items) | set(s_items)) != set(self.item_ids):
             return None
         return Offer(
-            action=OfferAction(data["action"]),
+            action=action,
             buyer_items=b_items,
             seller_items=s_items,
             message=str(data.get("message", "Proposal submitted.")),
@@ -363,62 +408,90 @@ Rules:
         offer.reasoning_summary = f"{tag} {offer.reasoning_summary or ''}".strip()
         return offer
 
+    def _resolve_api_key(self) -> Optional[str]:
+        if self.config.api_key and self.config.api_key.strip():
+            return self.config.api_key.strip()
+        env_var = PROVIDER_ENV_KEYS.get(self.config.provider)
+        if env_var:
+            val = os.getenv(env_var, "").strip()
+            if val:
+                return val
+        return None
+
     async def generate_offer(
         self,
         round_number: int,
         history: List[NegotiationRound],
         auditor_hint: Optional[str] = None,
     ) -> Offer:
-        if not self.config.api_key:
+        api_key = self._resolve_api_key()
+        if not api_key:
             return await self._fallback_offer(round_number, history, auditor_hint, "no api key")
 
         prompt = self._build_prompt(round_number, history, auditor_hint)
-        model = self.config.model or DEFAULT_MODELS.get(self.config.provider, "")
+        model = (self.config.model or "").strip() or DEFAULT_MODELS.get(self.config.provider, "")
+        repair_suffix = (
+            "\n\nIMPORTANT: Your previous response was invalid. Output ONLY a single JSON object "
+            f"partitioning all item IDs {self.item_ids} between buyer_items and seller_items."
+        )
         try:
-            async with httpx.AsyncClient(timeout=25.0) as client:
-                if self.config.provider in (LLMProvider.OPENAI, LLMProvider.OPENAI_COMPATIBLE):
-                    base_url = validate_base_url(self.config.base_url or "https://api.openai.com/v1")
-                    resp = await client.post(
-                        f"{base_url}/chat/completions",
-                        headers={"Authorization": f"Bearer {self.config.api_key}"},
-                        json={
-                            "model": model,
-                            "messages": [{"role": "user", "content": prompt}],
-                            "temperature": 0.3,
-                        },
-                    )
-                    resp.raise_for_status()
-                    text = resp.json()["choices"][0]["message"]["content"]
-                elif self.config.provider == LLMProvider.ANTHROPIC:
-                    resp = await client.post(
-                        "https://api.anthropic.com/v1/messages",
-                        headers={
-                            "x-api-key": self.config.api_key,
-                            "anthropic-version": "2023-06-01",
-                        },
-                        json={
-                            "model": model,
-                            "max_tokens": 512,
-                            "messages": [{"role": "user", "content": prompt}],
-                        },
-                    )
-                    resp.raise_for_status()
-                    text = resp.json()["content"][0]["text"]
-                elif self.config.provider == LLMProvider.GEMINI:
-                    pass
-                    resp = await client.post(
-                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                        params={"key": self.config.api_key},
-                        json={"contents": [{"parts": [{"text": prompt}]}]},
-                    )
-                    resp.raise_for_status()
-                    text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                else:
-                    return await self._fallback_offer(round_number, history, auditor_hint, "unsupported provider")
+            async with httpx.AsyncClient(timeout=35.0) as client:
+                for attempt in range(2):
+                    cur_prompt = prompt if attempt == 0 else prompt + repair_suffix
+                    if self.config.provider in (
+                        LLMProvider.OPENROUTER,
+                        LLMProvider.NVIDIA,
+                        LLMProvider.OPENAI,
+                        LLMProvider.OPENAI_COMPATIBLE,
+                    ):
+                        default_base = PROVIDER_BASE_URLS.get(self.config.provider, "https://api.openai.com/v1")
+                        base_url = (self.config.base_url or default_base).rstrip("/")
+                        headers = {"Authorization": f"Bearer {api_key}"}
+                        if self.config.provider == LLMProvider.OPENROUTER:
+                            headers["HTTP-Referer"] = "http://localhost:5173"
+                            headers["X-Title"] = "FairNegotiate"
+                        resp = await client.post(
+                            f"{base_url}/chat/completions",
+                            headers=headers,
+                            json={
+                                "model": model,
+                                "messages": [{"role": "user", "content": cur_prompt}],
+                                "temperature": 0.3,
+                                "max_tokens": 2048 if self.config.provider == LLMProvider.NVIDIA else 450,
+                            },
+                        )
+                        resp.raise_for_status()
+                        msg_obj = resp.json()["choices"][0]["message"]
+                        text = msg_obj.get("content") or msg_obj.get("reasoning_content") or ""
+                    elif self.config.provider == LLMProvider.ANTHROPIC:
+                        resp = await client.post(
+                            "https://api.anthropic.com/v1/messages",
+                            headers={
+                                "x-api-key": api_key,
+                                "anthropic-version": "2023-06-01",
+                            },
+                            json={
+                                "model": model,
+                                "max_tokens": 512,
+                                "messages": [{"role": "user", "content": cur_prompt}],
+                            },
+                        )
+                        resp.raise_for_status()
+                        text = resp.json()["content"][0]["text"]
+                    elif self.config.provider == LLMProvider.GEMINI:
+                        resp = await client.post(
+                            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                            params={"key": api_key},
+                            json={"contents": [{"parts": [{"text": cur_prompt}]}]},
+                        )
+                        resp.raise_for_status()
+                        text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    else:
+                        return await self._fallback_offer(round_number, history, auditor_hint, "unsupported provider")
 
-            parsed = self._parse_and_validate_offer(text)
-            if parsed is not None:
-                return parsed
+                    parsed = self._parse_and_validate_offer(text, history)
+                    if parsed is not None:
+                        return parsed
             reason = "unparseable model reply"
         except Exception as exc:
             reason = f"{type(exc).__name__} calling provider"

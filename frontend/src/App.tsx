@@ -6,38 +6,41 @@ import { LiveMarketplace } from './components/LiveMarketplace';
 type Tab = 'negotiate' | 'audit' | 'benchmark';
 
 const TABS: { id: Tab; label: string }[] = [
-  { id: 'negotiate', label: 'Negotiate' },
-  { id: 'audit', label: 'Audit a split' },
-  { id: 'benchmark', label: 'Benchmark' },
+  { id: 'negotiate', label: 'Live Marketplace' },
+  { id: 'audit', label: 'Fairness Auditor' },
+  { id: 'benchmark', label: 'Benchmark Suite' },
 ];
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<Tab>('negotiate');
 
   return (
-    <div className="page">
-      <header className="masthead">
-        <h1 className="wordmark">FairNegotiate</h1>
-        <p className="tagline">
-          Two agents bargain over a set of items. An independent auditor then checks every possible split to say whether
-          the result wastes value or leaves one side envious.
-        </p>
-        <div className="tabs" role="tablist">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              role="tab"
-              aria-selected={tab === t.id}
-              className="tab"
-              onClick={() => setTab(t.id)}
-            >
-              {t.label}
-            </button>
-          ))}
+    <div>
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand">
+            <div className="brand-mark">FN</div>
+            <span className="brand-title">FairNegotiate</span>
+            <span className="brand-sub">Multi-Agent Negotiation &amp; Mechanism-Design Auditor</span>
+          </div>
+
+          <nav className="nav-pills" role="tablist" aria-label="Primary sections">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                role="tab"
+                aria-selected={tab === t.id}
+                className="nav-pill"
+                onClick={() => setTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
         </div>
       </header>
 
-      <main>
+      <main className="container">
         {tab === 'negotiate' && <LiveMarketplace />}
         {tab === 'audit' && <FairnessAuditor />}
         {tab === 'benchmark' && <BenchmarkSuite />}

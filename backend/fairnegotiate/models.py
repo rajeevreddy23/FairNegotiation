@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum
+import os
 from typing import Dict, List, Optional
 from pydantic import BaseModel, Field, model_validator
 
@@ -42,6 +43,8 @@ class OfferAction(str, Enum):
 
 class LLMProvider(str, Enum):
     SIMULATED = "simulated"
+    OPENROUTER = "openrouter"
+    NVIDIA = "nvidia"
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
     GEMINI = "gemini"
@@ -173,6 +176,16 @@ class NegotiationRound(BaseModel):
     efficiency_gap_at_offer: float
 
 
+_PROVIDER_ENV_KEYS = {
+    LLMProvider.OPENROUTER: "OPENROUTER_API_KEY",
+    LLMProvider.NVIDIA: "NVIDIA_API_KEY",
+    LLMProvider.OPENAI: "OPENAI_API_KEY",
+    LLMProvider.ANTHROPIC: "ANTHROPIC_API_KEY",
+    LLMProvider.GEMINI: "GEMINI_API_KEY",
+    LLMProvider.OPENAI_COMPATIBLE: "OPENAI_API_KEY",
+}
+
+
 class NegotiationRequest(BaseModel):
     scenario: ScenarioConfig
     buyer_config: AgentConfig
@@ -186,10 +199,12 @@ class NegotiationRequest(BaseModel):
         if self.seller_config.role != AgentRole.SELLER:
             raise ValueError("seller_config.role must be 'seller'.")
         for cfg in (self.buyer_config, self.seller_config):
-            if cfg.provider != LLMProvider.SIMULATED and not cfg.api_key:
-                raise ValueError(
-                    f"{cfg.name}: provider '{cfg.provider.value}' needs an api_key (use 'simulated' for the built-in agents)."
-                )
+            if cfg.provider != LLMProvider.SIMULATED and not (cfg.api_key and cfg.api_key.strip()):
+                env_var = _PROVIDER_ENV_KEYS.get(cfg.provider)
+                if not (env_var and os.getenv(env_var, "").strip()):
+                    raise ValueError(
+                        f"{cfg.name}: provider '{cfg.provider.value}' needs an api_key (use 'simulated' for the built-in agents)."
+                    )
         return self
 
 

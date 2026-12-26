@@ -32,6 +32,12 @@ export async function fetchScenarios(): Promise<ScenarioConfig[]> {
   return res.json();
 }
 
+export async function fetchProviders(): Promise<Record<string, { configured: boolean; default_model: string }>> {
+  const res = await fetch('/api/providers');
+  if (!res.ok) return {};
+  return res.json();
+}
+
 export async function verifyAllocation(payload: {
   items: Item[];
   buyer_valuations: Record<string, number>;

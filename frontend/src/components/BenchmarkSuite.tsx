@@ -5,12 +5,10 @@ import { BenchmarkResult } from '../types';
 type Dimension = 'valuation_overlap' | 'item_count' | 'capability_asymmetry';
 
 const DIMENSIONS: { id: Dimension; label: string }[] = [
-  { id: 'valuation_overlap', label: 'By overlap' },
-  { id: 'item_count', label: 'By number of items' },
-  { id: 'capability_asymmetry', label: 'By agent strength' },
+  { id: 'valuation_overlap', label: 'Valuation Overlap' },
+  { id: 'item_count', label: 'Item Count' },
+  { id: 'capability_asymmetry', label: 'Capability Asymmetry' },
 ];
-
-const f1 = (v: number) => v.toFixed(1);
 
 export const BenchmarkSuite: React.FC = () => {
   const [trials, setTrials] = useState<number>(2);
@@ -32,138 +30,152 @@ export const BenchmarkSuite: React.FC = () => {
         }),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The benchmark failed.');
+      setError(err instanceof Error ? err.message : 'Benchmark failed.');
     } finally {
       setLoading(false);
     }
   };
 
   const rows = (result?.breakdowns || []).filter((b) => b.dimension === dimension);
-  const buckets = Array.from(new Set(rows.map((r) => r.bucket)));
 
   return (
-    <section className="section">
-      <h2>Benchmark</h2>
-      <p className="lede">
-        Runs the same bargaining problems under four methods: free-form negotiation, negotiation checked by the
-        auditor, and two textbook solutions (Nash and Kalai-Smorodinsky). Problems vary in how many items there are
-        (4, 6, 8), how much the two sides want the same things (20%, 50%, 85%), and whether the agents are equally
-        strong.
-      </p>
-
-      <div className="actions">
-        <label>
-          Problems per setting{' '}
-          <input
-            type="number"
-            min={1}
-            max={5}
-            value={trials}
-            disabled={loading}
-            onChange={(e) => setTrials(Math.max(1, Math.min(5, Number(e.target.value) || 1)))}
-            style={{ width: 64 }}
-          />
-        </label>
-        <button className="btn" onClick={handleRun} disabled={loading}>
-          {loading ? 'Running…' : 'Run benchmark'}
-        </button>
-        <span className="scenario-note num" style={{ margin: 0 }}>
-          {18 * trials} problems in total.
-        </span>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div className="page-header" style={{ marginBottom: 0 }}>
+        <div>
+          <h2>Comparative Benchmark Suite</h2>
+          <p>
+            Evaluates Unconstrained LLM vs. FairNegotiate (Audited) vs. Classical Solvers across item counts (4, 6, 8), overlaps (20%, 50%, 85%), and asymmetry.
+          </p>
+        </div>
       </div>
-      {error && <p className="problem" role="alert">{error}</p>}
+
+      <div className="card">
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <label className="field-label" htmlFor="trials-input">Trials per cell:</label>
+            <input
+              id="trials-input"
+              type="number"
+              min={1}
+              max={5}
+              value={trials}
+              disabled={loading}
+              onChange={(e) => setTrials(Math.max(1, Math.min(5, Number(e.target.value) || 1)))}
+              style={{ width: 72 }}
+            />
+            <span className="card-subtitle num">{18 * trials} total scenarios</span>
+          </div>
+
+          <button type="button" className="btn btn-primary" onClick={handleRun} disabled={loading}>
+            {loading ? 'Running Benchmark…' : 'Run Benchmark Suite'}
+          </button>
+        </div>
+        {error && <div className="alert alert-bad" style={{ marginTop: 12, marginBottom: 0 }}>{error}</div>}
+      </div>
 
       {!result && !loading && (
-        <p className="empty">Results will appear here. A run of two problems per setting takes a few seconds.</p>
+        <div className="card">
+          <div className="empty-state">
+            Click <strong>Run Benchmark Suite</strong> to compare Pareto-optimality, Envy-Freeness, Efficiency Gap, and Nash Welfare across all four methods.
+          </div>
+        </div>
       )}
 
       {result && (
         <>
-          <h3 className="block-title" style={{ marginTop: 34 }}>
-            Overall results across {result.total_scenarios} problems
-          </h3>
-          <div className="scroll-x">
-            <table className="data num">
-              <thead>
-                <tr>
-                  <th scope="col">Method</th>
-                  <th scope="col">Efficient</th>
-                  <th scope="col">Envy-free</th>
-                  <th scope="col">Envy-free up to one item</th>
-                  <th scope="col">Value left unused</th>
-                  <th scope="col">Nash welfare vs best</th>
-                  <th scope="col">Rounds</th>
-                  <th scope="col">Took too much</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.summaries.map((s) => (
-                  <tr key={s.method_name} className={s.method_name.includes('FairNegotiate') ? 'ours' : undefined}>
-                    <td>{s.method_name}</td>
-                    <td>
-                      <div className="bar-cell">
-                        <span>{f1(s.pareto_optimal_rate)}%</span>
-                        <span className="track"><span className="fill" style={{ display: 'block', width: `${s.pareto_optimal_rate}%` }} /></span>
-                      </div>
-                    </td>
-                    <td>{f1(s.envy_free_rate)}%</td>
-                    <td>{f1(s.ef1_rate)}%</td>
-                    <td>{s.mean_efficiency_gap.toFixed(2)}%</td>
-                    <td>{f1(s.mean_nsw_ratio * 100)}%</td>
-                    <td>{s.mean_rounds.toFixed(1)}</td>
-                    <td className={s.exploitation_rate > 0 ? 'bad-text' : undefined}>{f1(s.exploitation_rate)}%</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="block-note" style={{ marginTop: 10 }}>
-            Efficient means no other split would make one side better off without hurting the other. The textbook
-            solutions compute the answer directly from both sides&apos; numbers, so they set the ceiling that negotiation
-            is measured against.
-          </p>
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <h3 className="card-title">Aggregate Summary ({result.total_scenarios} Scenarios)</h3>
+                <span className="card-subtitle">Higher Pareto/EF/NSW is better; lower Efficiency Gap &amp; Exploitation is better</span>
+              </div>
+            </div>
 
-          <h3 className="block-title" style={{ marginTop: 40 }}>Where the methods differ</h3>
-          <div className="pick" role="group" aria-label="Break results down">
-            {DIMENSIONS.map((d) => (
-              <button key={d.id} aria-pressed={dimension === d.id} onClick={() => setDimension(d.id)}>
-                {d.label}
-              </button>
-            ))}
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Method</th>
+                    <th>Pareto-Optimal %</th>
+                    <th>Envy-Free %</th>
+                    <th>EF1 %</th>
+                    <th>Mean Efficiency Gap</th>
+                    <th>Mean NSW Ratio</th>
+                    <th>Mean Rounds</th>
+                    <th>Exploitation %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.summaries.map((s) => (
+                    <tr key={s.method_name}>
+                      <td><strong>{s.method_name}</strong></td>
+                      <td className="num">
+                        <span className={`badge ${s.pareto_optimal_rate >= 85 ? 'badge-good' : 'badge-warn'}`}>
+                          {s.pareto_optimal_rate.toFixed(1)}%
+                        </span>
+                      </td>
+                      <td className="num">{s.envy_free_rate.toFixed(1)}%</td>
+                      <td className="num">{s.ef1_rate.toFixed(1)}%</td>
+                      <td className="num">{s.mean_efficiency_gap.toFixed(2)}%</td>
+                      <td className="num">{(s.mean_nsw_ratio * 100).toFixed(1)}%</td>
+                      <td className="num">{s.mean_rounds.toFixed(2)}</td>
+                      <td className="num">
+                        <span className={`badge ${s.exploitation_rate === 0 ? 'badge-good' : 'badge-bad'}`}>
+                          {s.exploitation_rate.toFixed(1)}%
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
-          <div className="scroll-x">
-            <table className="data num">
-              <thead>
-                <tr>
-                  <th scope="col">Method</th>
-                  <th scope="col">Efficient</th>
-                  <th scope="col">Envy-free</th>
-                  <th scope="col">Value left unused</th>
-                  <th scope="col">Nash welfare vs best</th>
-                  <th scope="col">Rounds</th>
-                </tr>
-              </thead>
-              <tbody>
-                {buckets.map((bucket) => (
-                  <React.Fragment key={bucket}>
-                    <tr className="group-row"><td colSpan={6}>{bucket}</td></tr>
-                    {rows.filter((r) => r.bucket === bucket).map((row) => (
-                      <tr key={bucket + row.method_name} className={row.method_name.includes('FairNegotiate') ? 'ours' : undefined}>
-                        <td>{row.method_name}</td>
-                        <td>{f1(row.pareto_optimal_rate)}%</td>
-                        <td>{f1(row.envy_free_rate)}%</td>
-                        <td>{row.mean_efficiency_gap.toFixed(2)}%</td>
-                        <td>{f1(row.mean_nsw_ratio * 100)}%</td>
-                        <td>{row.mean_rounds.toFixed(1)}</td>
-                      </tr>
-                    ))}
-                  </React.Fragment>
+
+          <div className="card">
+            <div className="card-head">
+              <h3 className="card-title">Breakdown by Scenario Dimension</h3>
+              <select
+                value={dimension}
+                onChange={(e) => setDimension(e.target.value as Dimension)}
+                style={{ width: 210 }}
+              >
+                {DIMENSIONS.map((d) => (
+                  <option key={d.id} value={d.id}>{d.label}</option>
                 ))}
-              </tbody>
-            </table>
+              </select>
+            </div>
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Bucket</th>
+                    <th>Method</th>
+                    <th>Pareto %</th>
+                    <th>Envy-Free %</th>
+                    <th>Efficiency Gap</th>
+                    <th>NSW Ratio</th>
+                    <th>Rounds</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r, idx) => (
+                    <tr key={idx}>
+                      <td><strong>{r.bucket}</strong></td>
+                      <td>{r.method_name}</td>
+                      <td className="num">{r.pareto_optimal_rate.toFixed(1)}%</td>
+                      <td className="num">{r.envy_free_rate.toFixed(1)}%</td>
+                      <td className="num">{r.mean_efficiency_gap.toFixed(2)}%</td>
+                      <td className="num">{(r.mean_nsw_ratio * 100).toFixed(1)}%</td>
+                      <td className="num">{r.mean_rounds.toFixed(2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </>
       )}
-    </section>
+    </div>
   );
 };

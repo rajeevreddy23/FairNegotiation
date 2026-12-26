@@ -12,10 +12,10 @@ interface RowItem {
 }
 
 const INITIAL_ROWS: RowItem[] = [
-  { id: 'item_1', name: 'GPU compute block', buyerVal: 40, sellerVal: 15, assignedTo: 'buyer' },
-  { id: 'item_2', name: 'Labeled dataset', buyerVal: 30, sellerVal: 20, assignedTo: 'buyer' },
-  { id: 'item_3', name: '24/7 support agreement', buyerVal: 15, sellerVal: 35, assignedTo: 'seller' },
-  { id: 'item_4', name: 'IP license rights', buyerVal: 15, sellerVal: 30, assignedTo: 'seller' },
+  { id: 'item_1', name: 'GPU Compute Block', buyerVal: 40, sellerVal: 15, assignedTo: 'buyer' },
+  { id: 'item_2', name: 'Labeled Dataset', buyerVal: 30, sellerVal: 20, assignedTo: 'buyer' },
+  { id: 'item_3', name: '24/7 Support SLA', buyerVal: 15, sellerVal: 35, assignedTo: 'seller' },
+  { id: 'item_4', name: 'IP License Rights', buyerVal: 15, sellerVal: 30, assignedTo: 'seller' },
 ];
 
 const MAX_ITEMS = 15;
@@ -31,7 +31,7 @@ export const FairnessAuditor: React.FC = () => {
     const idx = rows.length + 1;
     setRows([
       ...rows,
-      { id: `item_${Date.now()}_${idx}`, name: `Item ${idx}`, buyerVal: 10, sellerVal: 10, assignedTo: idx % 2 === 0 ? 'seller' : 'buyer' },
+      { id: `item_${Date.now()}_${idx}`, name: `Asset ${idx}`, buyerVal: 10, sellerVal: 10, assignedTo: idx % 2 === 0 ? 'seller' : 'buyer' },
     ]);
   };
 
@@ -57,83 +57,97 @@ export const FairnessAuditor: React.FC = () => {
 
       setVerdict(await verifyAllocation({ items, buyer_valuations, seller_valuations, buyer_items, seller_items, agreed: true }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The audit failed.');
+      setError(err instanceof Error ? err.message : 'Audit failed.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <section className="section">
-      <h2>Audit a split</h2>
-      <p className="lede">
-        Already have a deal, from any negotiator or from a person? Enter what each side values and who ends up with
-        each item. The audit compares it with every other way of dividing the same items.
-      </p>
-
-      <div className="split">
+    <div>
+      <div className="page-header">
         <div>
-          <table className="edit-table num">
-            <thead>
-              <tr>
-                <th scope="col">Item</th>
-                <th scope="col">Worth to buyer</th>
-                <th scope="col">Worth to seller</th>
-                <th scope="col">Goes to</th>
-                <th scope="col"><span style={{ position: 'absolute', left: -9999 }}>Remove</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id}>
-                  <td>
-                    <input type="text" aria-label="Item name" value={r.name} onChange={(e) => updateRow(r.id, { name: e.target.value })} />
-                  </td>
-                  <td>
-                    <input type="number" min={0} aria-label={`Buyer value of ${r.name}`} value={r.buyerVal} onChange={(e) => updateRow(r.id, { buyerVal: Number(e.target.value) })} />
-                  </td>
-                  <td>
-                    <input type="number" min={0} aria-label={`Seller value of ${r.name}`} value={r.sellerVal} onChange={(e) => updateRow(r.id, { sellerVal: Number(e.target.value) })} />
-                  </td>
-                  <td>
-                    <select aria-label={`Owner of ${r.name}`} value={r.assignedTo} onChange={(e) => updateRow(r.id, { assignedTo: e.target.value as 'buyer' | 'seller' })}>
-                      <option value="buyer">Buyer</option>
-                      <option value="seller">Seller</option>
-                    </select>
-                  </td>
-                  <td>
-                    <button className="link" onClick={() => removeItem(r.id)} disabled={rows.length <= 2} aria-label={`Remove ${r.name}`}>
-                      Remove
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <h2>Standalone Fairness Auditor</h2>
+          <p>Model-agnostic mechanism-design verification for any custom valuation matrix and bundle split.</p>
+        </div>
+      </div>
 
-          <div className="actions">
-            <button className="btn" onClick={handleAudit} disabled={loading}>
-              {loading ? 'Checking every split…' : 'Audit this split'}
-            </button>
-            <button className="btn quiet" onClick={addItem} disabled={rows.length >= MAX_ITEMS}>
-              Add item
+      <div className="workspace-grid">
+        <div className="card">
+          <div className="card-head">
+            <div>
+              <h3 className="card-title">Allocation &amp; Valuation Matrix</h3>
+              <span className="card-subtitle">Up to {MAX_ITEMS} items ({Math.pow(2, rows.length).toLocaleString()} partitions)</span>
+            </div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={addItem} disabled={rows.length >= MAX_ITEMS}>
+              + Add Item
             </button>
           </div>
-          <p className="scenario-note">
-            Up to {MAX_ITEMS} items, because the audit tries all {(2 ** MAX_ITEMS).toLocaleString()} splits at that size.
-          </p>
-          {error && <p className="problem" role="alert">{error}</p>}
+
+          <div className="table-wrap" style={{ marginBottom: 16 }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th style={{ width: 100 }}>Buyer Val</th>
+                  <th style={{ width: 100 }}>Seller Val</th>
+                  <th style={{ width: 115 }}>Assigned To</th>
+                  <th style={{ width: 70 }}></th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td>
+                      <input type="text" value={r.name} onChange={(e) => updateRow(r.id, { name: e.target.value })} />
+                    </td>
+                    <td>
+                      <input type="number" min={0} value={r.buyerVal} onChange={(e) => updateRow(r.id, { buyerVal: Number(e.target.value) })} />
+                    </td>
+                    <td>
+                      <input type="number" min={0} value={r.sellerVal} onChange={(e) => updateRow(r.id, { sellerVal: Number(e.target.value) })} />
+                    </td>
+                    <td>
+                      <select value={r.assignedTo} onChange={(e) => updateRow(r.id, { assignedTo: e.target.value as 'buyer' | 'seller' })}>
+                        <option value="buyer">Buyer</option>
+                        <option value="seller">Seller</option>
+                      </select>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={rows.length <= 2}
+                        onClick={() => removeItem(r.id)}
+                      >
+                        Remove
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {error && <div className="alert alert-bad">{error}</div>}
+
+          <button type="button" className="btn btn-primary" onClick={handleAudit} disabled={loading} style={{ width: '100%' }}>
+            {loading ? 'Computing Exact Pareto Frontier…' : 'Run Mechanism-Design Audit'}
+          </button>
         </div>
 
-        <div className="sticky">
-          <h3 className="block-title">Result</h3>
+        <div className="sticky-col">
           {verdict ? (
             <VerdictPanel verdict={verdict} />
           ) : (
-            <p className="empty">Run the audit to see whether the split is efficient, who would envy whom, and where it falls among all possible splits.</p>
+            <div className="card">
+              <div className="empty-state">
+                Click <strong>Run Mechanism-Design Audit</strong> to compute Pareto-optimality, EF/EF1/EFX, Nash Social Welfare, and the Efficiency Gap.
+              </div>
+            </div>
           )}
         </div>
       </div>
-    </section>
+    </div>
   );
 };

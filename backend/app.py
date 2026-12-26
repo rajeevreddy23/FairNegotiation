@@ -2,11 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import AsyncGenerator, List
+import os
+from pathlib import Path
+from typing import AsyncGenerator, Dict, List
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+load_dotenv(Path(__file__).resolve().parent / ".env")
 
 from fairnegotiate.benchmark import run_benchmark_suite
 from fairnegotiate.engine import run_negotiation, stream_negotiation
@@ -32,7 +38,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -41,6 +47,37 @@ app.add_middleware(
 @app.get("/api/health")
 async def health() -> dict:
     return {"status": "ok", "service": "fairnegotiate-backend"}
+
+
+@app.get("/api/providers")
+async def list_providers() -> Dict[str, dict]:
+    return {
+        "simulated": {"configured": True, "default_model": "fairnegotiate-sim-v1"},
+        "openrouter": {
+            "configured": bool(os.getenv("OPENROUTER_API_KEY", "").strip()),
+            "default_model": os.getenv("OPENROUTER_MODEL", "openai/gpt-4o-mini"),
+        },
+        "nvidia": {
+            "configured": bool(os.getenv("NVIDIA_API_KEY", "").strip()),
+            "default_model": os.getenv("NVIDIA_MODEL", "qwen/qwen4-35b-a3b"),
+        },
+        "openai": {
+            "configured": bool(os.getenv("OPENAI_API_KEY", "").strip()),
+            "default_model": "gpt-4o-mini",
+        },
+        "anthropic": {
+            "configured": bool(os.getenv("ANTHROPIC_API_KEY", "").strip()),
+            "default_model": "claude-3-5-sonnet-latest",
+        },
+        "gemini": {
+            "configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+            "default_model": "gemini-2.5-flash",
+        },
+        "openai_compatible": {
+            "configured": bool(os.getenv("OPENAI_API_KEY", "").strip()),
+            "default_model": "gpt-4o-mini",
+        },
+    }
 
 
 @app.get("/api/scenarios", response_model=List[ScenarioConfig])
@@ -101,3 +138,8 @@ async def benchmark_run(req: BenchmarkRequest) -> BenchmarkResult:
         return await run_benchmark_suite(req)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+_FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+if _FRONTEND_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=str(_FRONTEND_DIST), html=True), name="frontend")

@@ -161,6 +161,7 @@ def verify_outcome(
     agreed: bool = True,
     buyer_reservation: float = 0.0,
     seller_reservation: float = 0.0,
+    precomputed_allocations: Optional[List[AllocationMetrics]] = None,
 ) -> FairnessVerdict:
     """
     Model-agnostic Mechanism-Design Verification Layer.
@@ -185,12 +186,16 @@ def verify_outcome(
             f"Invalid allocation partition. Missing items: {sorted(missing)}, Extra items: {sorted(extra)}"
         )
 
-    all_allocs = enumerate_allocation_space(
-        items=items,
-        buyer_valuations=buyer_valuations,
-        seller_valuations=seller_valuations,
-        buyer_reservation=buyer_reservation,
-        seller_reservation=seller_reservation,
+    all_allocs = (
+        precomputed_allocations
+        if precomputed_allocations is not None
+        else enumerate_allocation_space(
+            items=items,
+            buyer_valuations=buyer_valuations,
+            seller_valuations=seller_valuations,
+            buyer_reservation=buyer_reservation,
+            seller_reservation=seller_reservation,
+        )
     )
 
     pareto_frontier = sorted(
